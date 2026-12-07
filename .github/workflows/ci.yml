@@ -28,6 +28,7 @@ jobs:
           mvn -B clean verify
           -Dtest='!AccountMapperTest,!TccAccountServiceTest'
           -DfailIfNoTests=false
+          -Dsurefire.failIfNoSpecifiedTests=false
 
       - name: Upload test reports
         if: always()
