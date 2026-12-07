@@ -1,0 +1,9 @@
+# 构建上下文排除项：减小 docker 上下文体积、避免把本地产物/缓存打进镜像
+**/target
+**/.git
+**/.workbuddy
+**/node_modules
+**/*.iml
+**/out
+.idea
+*.log

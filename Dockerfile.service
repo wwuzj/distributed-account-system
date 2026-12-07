@@ -1,0 +1,36 @@
+# 多阶段构建：构建一个指定模块的可运行镜像
+# 用法（由 docker-compose 的 build.args 传入）：
+#   SERVICE      模块目录名，如 account-service / transaction-service / ai-service
+#   SERVICE_PORT 该服务监听端口（与 application.yml 中 server.port 一致）
+FROM maven:3.9.9-eclipse-temurin-17 AS build
+WORKDIR /app
+# 先拷贝 pom 以便利用层缓存（仅在 pom 变化时才重新下载依赖）
+COPY pom.xml .
+COPY common/pom.xml common/pom.xml
+COPY account-service/pom.xml account-service/pom.xml
+COPY transaction-service/pom.xml transaction-service/pom.xml
+COPY ai-service/pom.xml ai-service/pom.xml
+ARG SERVICE
+# 仅下载被构建模块及其依赖所需的依赖（离线预取，提升缓存命中）
+RUN mvn -B -pl ${SERVICE} -am dependency:go-offline || true
+# 再拷贝全部源码并打包（跳过测试，测试由 CI 阶段负责）
+COPY . .
+RUN mvn -B -pl ${SERVICE} -am package -DskipTests
+
+FROM eclipse-temurin:17-jre AS runtime
+WORKDIR /app
+ARG SERVICE
+ARG SERVICE_PORT
+ENV SERVICE_PORT=${SERVICE_PORT}
+# T32: JVM 参数——容器内存感知堆上限 + OOM 快速退出（编排层重启拉起）
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+# 多模块打包产物路径：<module>/target/*.jar
+COPY --from=build /app/${SERVICE}/target/*.jar /app/app.jar
+# T32: 非 root 运行
+RUN useradd --system --uid 1001 appuser && chown -R appuser:appuser /app
+USER appuser
+EXPOSE ${SERVICE_PORT}
+# T32: 健康检查（三服务均已暴露 actuator/health，probes 端点匿名可访问）
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=6 \
+  CMD wget -qO- http://localhost:${SERVICE_PORT}/actuator/health/liveness >/dev/null 2>&1 || exit 1
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

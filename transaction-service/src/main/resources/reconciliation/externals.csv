@@ -1,0 +1,7 @@
+# 外部对账文件样例（T8）：txNo,amount，每行一笔
+# 与本地流水比对：本地有/外部无 -> LONG；外部有/本地无 -> SHORT；金额不等 -> AMOUNT
+# 配置 reconciliation.source=file 时读取此文件（默认 classpath:reconciliation/externals.csv）
+TX20240101000001,100.00
+TX20240101000002,200.50
+TX20240101000003,50.00
+TX20240101000004,888.88

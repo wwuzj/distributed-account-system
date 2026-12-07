@@ -1,0 +1,162 @@
+# distributed-account-system 一键启动（应用栈）
+# 用法：
+#   构建并后台启动： docker compose up -d --build
+#   看日志：         docker compose logs -f
+#   停止并删容器：   docker compose down          （保留 mysql 数据卷）
+#   停并清数据：     docker compose down -v
+# 含可观测性（T9）：  docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+
+services:
+  # ---- 基础设施 ----
+  mysql:
+    image: mysql:8.0
+    container_name: das-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-changeit}
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro   # 自动建 3 个库 + 表
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [app-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: das-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [app-net]
+
+  namesrv:
+    image: apache/rocketmq:4.9.7
+    container_name: das-namesrv
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    environment:
+      JAVA_OPT: "-Xms512m -Xmx512m"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "echo > /dev/tcp/localhost/9876"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [app-net]
+
+  broker:
+    image: apache/rocketmq:4.9.7
+    container_name: das-broker
+    command: sh mqbroker -c /etc/rocketmq/broker.conf
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+      - "10912:10912"
+    environment:
+      JAVA_OPT: "-Xms512m -Xmx512m"
+    volumes:
+      - ./docker/rocketmq/broker.conf:/etc/rocketmq/broker.conf:ro
+      - broker-data:/home/rocketmq/store
+    depends_on:
+      namesrv:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "sh", "-c", "echo > /dev/tcp/localhost/10911"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [app-net]
+
+  # ---- 业务服务（多阶段构建，env 覆盖为 docker 网络内地址）----
+  account-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE: account-service
+        SERVICE_PORT: "8081"
+    container_name: das-account
+    ports:
+      - "8081:8081"
+    environment:
+      DB_HOST: mysql
+      DB_PASSWORD: ${DB_PASSWORD:-changeit}
+      JASYPT_PASSWORD: ${JASYPT_PASSWORD:-changeme}
+      # T23: API Key 接口鉴权（三个服务必须一致；为空则全部不启用）
+      SECURITY_API_KEY: ${SECURITY_API_KEY:-}
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [app-net]
+
+  transaction-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE: transaction-service
+        SERVICE_PORT: "8082"
+    container_name: das-transaction
+    ports:
+      - "8082:8082"
+    environment:
+      DB_HOST: mysql
+      DB_PASSWORD: ${DB_PASSWORD:-changeit}
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: namesrv:9876
+      ACCOUNT_SERVICE_URL: http://account-service:8081/api/accounts
+      AI_SERVICE_URL: http://ai-service:8083/api/agent
+      JASYPT_PASSWORD: ${JASYPT_PASSWORD:-changeme}
+      SECURITY_API_KEY: ${SECURITY_API_KEY:-}
+      WORKER_ID: "1"
+      # 仅在监控 profile 下由 docker-compose.monitoring.yml 覆盖为 zipkin 地址
+      ZIPKIN_ENDPOINT: ${ZIPKIN_ENDPOINT:-}
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    networks: [app-net]
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args:
+        SERVICE: ai-service
+        SERVICE_PORT: "8083"
+    container_name: das-ai
+    ports:
+      - "8083:8083"
+    environment:
+      TRANSACTION_SERVICE_URL: http://transaction-service:8082/api/transactions
+      RECONCILIATION_SERVICE_URL: http://transaction-service:8082/api/reconciliation
+      SECURITY_API_KEY: ${SECURITY_API_KEY:-}
+      # 透传宿主机的 DeepSeek Key；未设置时风控走降级（不影响启动）
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    restart: unless-stopped
+    depends_on:
+      transaction-service:
+        condition: service_started
+    networks: [app-net]
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  broker-data:

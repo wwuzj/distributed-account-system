@@ -1,0 +1,67 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: ai-service
+  # Redis 缓存后端（任务3）：缓存账龄/历史交易/风控决策
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      database: 0
+
+# DeepSeek 模型配置（API Key 通过环境变量注入；T26 生成参数可配）
+deepseek:
+  api-key: ${DEEPSEEK_API_KEY:}
+  base-url: https://api.deepseek.com
+  model: deepseek-chat
+  temperature: 0.2
+  max-tokens: 512
+  response-format: json_object    # 强制结构化输出，解析容错仅作兜底
+
+# 交易服务地址（风控工具查询历史交易使用）
+transaction:
+  service:
+    url: ${TRANSACTION_SERVICE_URL:http://localhost:8082/api/transactions}
+
+# 对账服务地址（对账 Agent 查询差异使用）
+reconciliation:
+  service:
+    url: ${RECONCILIATION_SERVICE_URL:http://localhost:8082/api/reconciliation}
+
+# AI 降级策略配置（T26: timeout-millis 死配置已删除，超时由 llmRestTemplate 读超时承担）
+ai:
+  failover:
+    timeout-decision: PASS         # 超时/不可用降级方向（黑名单仍由 Agent 兜底）
+    parse-failure-decision: MANUAL_REVIEW  # 输出格式非法降级方向
+  decision-cache-ttl-seconds: 300  # 风控决策缓存 TTL（降级决策不缓存）
+
+# LLM 熔断 (T26): 持续故障快速失败进降级，半开探测恢复
+resilience4j:
+  circuitbreaker:
+    instances:
+      deepseek:
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 30s
+        wait-duration-in-open-state: 60s
+        permitted-number-of-calls-in-half-open-state: 2
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+
+# 可观测性 (T29): ai-service 补齐 actuator + prometheus（原先完全无监控端点）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+
+# MQ 异步风控：消费 risk-assess-commands 命令，回写结果到 risk-result-commands
+rocketmq:
+  name-server: ${ROCKETMQ_ADDR:127.0.0.1:9876}
+  producer:
+    group: ai-risk-producer-group
+
+# 安全 (T23): API Key 接口鉴权——为空时鉴权不启用(本地演示)；容器经环境变量注入
+security:
+  api-key: ${SECURITY_API_KEY:}

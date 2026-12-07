@@ -1,0 +1,74 @@
+{
+  "title": "DAS 分布式账户交易系统 · 总览",
+  "uid": "das-overview",
+  "tags": ["das"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "服务存活 (up)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "up", "legendFormat": "{{job}}" }]
+    },
+    {
+      "id": 2,
+      "title": "转账 TCC 全流程耗时 P95 (ms)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 9, "x": 6, "y": 0 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(transaction_transfer_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95" }]
+    },
+    {
+      "id": 3,
+      "title": "风控决策分布 (次/5m)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 9, "x": 15, "y": 0 },
+      "targets": [{ "expr": "sum(rate(transaction_risk_decision_total[5m])) by (decision)", "legendFormat": "{{decision}}" }]
+    },
+    {
+      "id": 4,
+      "title": "转账失败 / 半消息回滚",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 9, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "increase(transaction_transfer_failure_total[5m])", "legendFormat": "转账失败" },
+        { "expr": "increase(transfer_halfmsg_rollback_total[5m])", "legendFormat": "半消息回滚" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "补偿扫描笔数 (按状态)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 9, "x": 9, "y": 8 },
+      "targets": [{ "expr": "increase(compensation_transactions_total[5m])", "legendFormat": "{{state}}" }]
+    },
+    {
+      "id": 6,
+      "title": "风控工具降级 / 补偿超限",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 8 },
+      "targets": [
+        { "expr": "increase(risk_tool_degrade_total[5m])", "legendFormat": "工具降级" },
+        { "expr": "increase(compensation_exhausted_total[5m])", "legendFormat": "补偿超限" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "LLM token 消耗 (5m)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [{ "expr": "increase(llm_tokens_total[5m])", "legendFormat": "{{type}}" }]
+    },
+    {
+      "id": 8,
+      "title": "JVM 堆内存使用 (三服务)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [{ "expr": "sum(jvm_memory_used_bytes{area=\"heap\"}) by (instance)", "legendFormat": "{{instance}}" }]
+    }
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}

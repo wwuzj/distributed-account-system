@@ -1,0 +1,40 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: account-service
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${DB_HOST:localhost}:3306/account_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: root
+    password: ${DB_PASSWORD:changeit}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # T33: SQL 日志从 StdOutImpl 改为 SLF4J——不再向控制台刷全量 SQL 与余额等敏感数据，需要时按 debug 级别开启
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+  global-config:
+    db-config:
+      id-type: assign_id
+
+# TCC 冻结记录清理：终态记录（CONFIRMED/CANCELLED/REDO）保留 retention-days 天后删除
+freeze-clean:
+  retention-days: 7
+  cron: "0 0 3 * * ?"
+
+# 安全 (T23): API Key 接口鉴权——为空时鉴权不启用(本地演示)；容器经环境变量注入
+security:
+  api-key: ${SECURITY_API_KEY:}
+
+# 可观测性 (T29): 补齐指标端点（原先有 actuator 依赖但无 registry/配置，实际无指标暴露）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

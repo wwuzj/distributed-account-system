@@ -1,0 +1,53 @@
+# 核心告警规则（T29）：5 条保命项，先上线再逐步丰富
+groups:
+  - name: das-core-alerts
+    rules:
+      # 1. 事务消息本地事务回滚：用户已拿到受理号但交易凭空消失（T20 指标）
+      - alert: TransferHalfMessageRollback
+        expr: increase(transfer_halfmsg_rollback_count_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "事务消息本地事务回滚，存在交易凭空消失"
+          description: "5 分钟内出现 {{ $value }} 次半消息 ROLLBACK，请检查 transaction 落库失败原因"
+
+      # 2. 补偿超限：交易转入 COMPENSATION_EXHAUSTED 需人工介入（T19 指标）
+      - alert: CompensationExhausted
+        expr: increase(compensation_exhausted_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "存在补偿超限交易，需人工介入"
+          description: "5 分钟内 {{ $value }} 笔交易补偿次数达上限转入告警态"
+
+      # 3. 风控工具降级：风控正在"变瞎"（T24 指标，账龄/历史事实拉不到）
+      - alert: RiskToolDegrade
+        expr: increase(risk_tool_degrade_total[5m]) > 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "风控工具持续降级"
+          description: "5 分钟内风控工具降级 {{ $value }} 次，风控事实不可用期间评估质量下降"
+
+      # 4. 中间态积压：TRYING/CONFIRM_FAILED 补偿扫描持续非零
+      - alert: CompensationBacklog
+        expr: sum(increase(compensation_transactions_total[15m])) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "补偿积压偏高"
+          description: "15 分钟内补偿扫描笔数 {{ $value }}，请检查下游账户服务可用性"
+
+      # 5. 服务不可用：任一服务 prometheus 抓取目标 down
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "服务 {{ $labels.job }} 不可达"
+          description: "Prometheus 已 1 分钟无法抓取 {{ $labels.job }} 指标"

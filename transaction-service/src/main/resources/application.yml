@@ -1,0 +1,167 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: transaction-service
+  # 配置治理 (T11): Nacos 注册/配置中心
+  # 默认 disabled，避免本地无 Nacos server 时启动失败；部署 Nacos 后设 enabled: true 并填 server-addr
+  cloud:
+    nacos:
+      discovery:
+        enabled: false
+        server-addr: 127.0.0.1:8848
+        service: ${spring.application.name}
+      config:
+        enabled: false
+        server-addr: 127.0.0.1:8848
+        file-extension: yaml
+  datasource:
+    dynamic:
+      primary: transaction
+      datasource:
+        # 主数据源：交易库
+        transaction:
+          driver-class-name: com.mysql.cj.jdbc.Driver
+          url: jdbc:mysql://${DB_HOST:localhost}:3306/transaction_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+          username: root
+          password: ${DB_PASSWORD:changeit}
+        # 从数据源：对账库
+        reconciliation:
+          driver-class-name: com.mysql.cj.jdbc.Driver
+          url: jdbc:mysql://${DB_HOST:localhost}:3306/reconciliation_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+          username: root
+          password: ${DB_PASSWORD:changeit}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      database: 0
+
+# 补偿任务配置
+compensation:
+  delay-minutes: 5
+  # PENDING_REVIEW 交易（riskResult 非空=LLM 已回写 MANUAL_REVIEW）超过该分钟数未审核则自动取消(解冻资金)并告警，默认 24h
+  pending-review-timeout-minutes: 1440
+  # 异步风控超时：PENDING_REVIEW 且 riskResult 为空（LLM 未回写）超过该分钟数自动取消，默认 5min
+  async-risk-timeout-minutes: 5
+  # 补偿重试上限：超过此次数后转为 COMPENSATION_EXHAUSTED 告警态，需人工介入
+  max-retries: 10
+  # T27: 异步风控超时先重发一次评估命令再等一个窗口，仍无结果才取消（防慢 LLM 假杀）
+  async-risk-recheck-enabled: true
+  # T28: 补偿任务单轮扫描限量，处理不完下一轮继续
+  batch-size: 200
+
+# 风控规则阈值配置（任务1：规则引擎前置至 transaction-service 本地执行）
+risk:
+  rules:
+    high-amount-threshold: 5000
+    high-freq-window-minutes: 60
+    high-freq-max-count: 10
+    blacklist-accounts:
+      - BLACKLIST_001
+      - BLACKLIST_002
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl   # T9: 关全量SQL控制台打印，改SLF4J(按需开debug)
+  global-config:
+    db-config:
+      id-type: assign_id
+
+account:
+  service:
+    url: ${ACCOUNT_SERVICE_URL:http://localhost:8081/api/accounts}
+
+ai:
+  service:
+    url: ${AI_SERVICE_URL:http://localhost:8083/api/agent}
+  # 风控服务不可用时的降级决策：MANUAL_REVIEW(转人工,默认) | PASS(放行) | BLOCK(拦截)
+  # 注：原手写熔断的 failure-threshold/open-duration-millis 已在 T15 迁移到 Resilience4j 后移除
+  circuit-breaker:
+    fallback-decision: MANUAL_REVIEW
+
+# 对账配置（T8；T30 增强）
+reconciliation:
+  # 外部数据源实现：mock(演示,默认) | file(对账文件)；未知值启动失败(fail-fast)
+  source: mock
+  # source=file 时的通用对账文件路径
+  external-file-path: classpath:reconciliation/externals.csv
+  # T30: 按日期命名的对账文件（优先加载，{date} 替换为 yyyy-MM-dd，不存在则回退上一项）
+  external-file-date-pattern: classpath:reconciliation/externals-{date}.csv
+  # T30: 每日 01:05 自动对账前一日（ShedLock 单实例执行）
+  auto-enabled: true
+  cron: "0 5 1 * * ?"
+
+# 可观测性 (T9)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0   # 全量采样便于演示；生产可调低(如 0.1)
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level [traceId=%X{traceId:-},spanId=%X{spanId:-}] %logger{36} - %msg%n"
+
+# 容错 (T10): AccountClient 重试 + 熔断
+resilience4j:
+  retry:
+    instances:
+      accountConfirm:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+  circuitbreaker:
+    instances:
+      accountTry:
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        wait-duration-in-open-state: 10s
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+      accountConfirm:
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        wait-duration-in-open-state: 10s
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+      # T15: 风控熔断器（Resilience4j 托管，线程安全）
+      riskService:
+        failure-rate-threshold: 50
+        slow-call-duration-threshold: 2s
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 3
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 6
+
+# 雪花ID (T14): 多实例部署需配置不同 worker-id 以防水雪花ID碰撞
+snowflake:
+  worker-id: ${WORKER_ID:1}
+  datacenter-id: ${DATACENTER_ID:1}
+
+# 安全 (T23): API Key 接口鉴权——为空时鉴权不启用(本地演示)；生产/容器经环境变量注入
+security:
+  api-key: ${SECURITY_API_KEY:}
+
+# 安全 (T12): DB 密码加密（Jasypt）
+# 将 spring.datasource 下明文密码替换为 ENC(加密串)；密钥通过环境变量 JASYPT_PASSWORD 注入，勿明文提交入库
+jasypt:
+  encryptor:
+    password: ${JASYPT_PASSWORD:changeme}
+
+# MQ 异步解耦 (T7): RocketMQ 事务消息/半消息
+rocketmq:
+  name-server: ${ROCKETMQ_ADDR:127.0.0.1:9876}
+  producer:
+    group: transaction-producer-group

@@ -1,0 +1,60 @@
+# 可观测性叠层（T9；T29 补齐 Grafana 看板/告警规则/RocketMQ 控制台）
+# 与 docker-compose.yml 合并使用：
+# 启动： docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+#   - Zipkin  UI:       http://localhost:9411   （链路追踪）
+#   - Prometheus UI:    http://localhost:9090   （指标 + 告警规则；抓取三服务 /actuator/prometheus）
+#   - Grafana UI:       http://localhost:3000   （admin/admin，总览看板已自动装配）
+#   - RocketMQ 控制台:   http://localhost:8180   （消息堆积/死信查看）
+# 关闭： docker compose -f docker-compose.yml -f docker-compose.monitoring.yml down
+
+services:
+  zipkin:
+    image: openzipkin/zipkin:3
+    container_name: das-zipkin
+    ports:
+      - "9411:9411"
+    networks: [app-net]
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: das-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus/alertrules.yml:/etc/prometheus/alertrules.yml:ro
+    networks: [app-net]
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: das-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks: [app-net]
+
+  # RocketMQ 控制台（T29 可选）：查看消息堆积、死信队列 %DLQ%*、事务消息回查状态
+  rocketmq-dashboard:
+    image: apacherocketmq/rocketmq-dashboard:latest
+    container_name: das-rocketmq-dashboard
+    ports:
+      - "8180:8080"
+    environment:
+      JAVA_OPTS: -Drocketmq.namesrv.addr=namesrv:9876
+    depends_on:
+      - namesrv
+    networks: [app-net]
+
+  # 让 transaction-service 把 span 上报到 zipkin（仅在监控叠层启用时注入）
+  transaction-service:
+    environment:
+      ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+    depends_on:
+      - zipkin

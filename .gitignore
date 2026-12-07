@@ -1,0 +1,27 @@
+# 环境变量（含本地口令，禁止入库）
+.env
+
+# 构建产物
+target/
+**/target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.project
+.classpath
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+logs/
+
+# AI / IDE 工具本地目录（含个人工作日志、代码索引库、绝对路径）
+.workbuddy/
+.codeartsdoer/
+.arts/
+.zcode/
