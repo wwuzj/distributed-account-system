@@ -1,0 +1,38 @@
+# CI（T32）：构建 + 单元测试门禁
+# 项目 git init 并推送到 GitHub 后自动生效。
+# 说明：account-service 的两个 @SpringBootTest 依赖真实 MySQL，CI 中通过跳过该两类测试
+# 过渡（-Dtest='!AccountMapperTest,!TccAccountServiceTest'）；Testcontainers 化后移除排除项。
+name: ci
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build & unit tests
+        run: >
+          mvn -B clean verify
+          -Dtest='!AccountMapperTest,!TccAccountServiceTest'
+          -DfailIfNoTests=false
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: '**/target/surefire-reports/*'
+          retention-days: 7
